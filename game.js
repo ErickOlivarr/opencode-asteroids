@@ -12,7 +12,7 @@ const justPressed = {};
 window.addEventListener('keydown', e => {
   justPressed[e.code] = !keys[e.code];
   keys[e.code] = true;
-  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code))
+  if (['Space', 'Enter', 'KeyM', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code))
     e.preventDefault();
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
@@ -29,9 +29,51 @@ const dist  = (a, b)   => Math.hypot(a.x - b.x, a.y - b.y);
 const rand  = (min, max) => min + Math.random() * (max - min);
 const randInt = (min, max) => Math.floor(rand(min, max + 1));
 
+// ── Skins de la nave ──────────────────────────────────────────────────────────
+// Cada skin define color del trazado, color de la llama, color de la bala y
+// el polígono en coordenadas locales (sin rotar); la nariz apunta a +X.
+// `flameAnchor` es el punto donde nace la llama del propulsor.
+const SKINS = [
+  {
+    id: 'classic', name: 'Clásica',
+    color: '#fff',
+    flameColor: 'rgba(255,130,0,0.85)',
+    bulletColor: '#fff',
+    poly: [[20, 0], [-12, -9], [-7, 0], [-12, 9]],
+    flameAnchor: [-8, 0],
+  },
+  {
+    id: 'fighter', name: 'Fighter',
+    color: '#5ad7ff',
+    flameColor: 'rgba(120,200,255,0.85)',
+    bulletColor: '#5ad7ff',
+    poly: [[22, 0], [-10, -7], [-14, -3], [-6, 0], [-14, 3], [-10, 7]],
+    flameAnchor: [-14, 0],
+  },
+  {
+    id: 'cruiser', name: 'Cruiser',
+    color: '#b48bff',
+    flameColor: 'rgba(220,150,255,0.85)',
+    bulletColor: '#d6b3ff',
+    poly: [[18, 0], [6, -8], [-12, -14], [-14, -4], [-8, 0], [-14, 4], [-12, 14], [6, 8]],
+    flameAnchor: [-10, 0],
+  },
+];
+
+const SKIN_KEY = 'asteroids.skin';
+let currentSkin = 0;
+{
+  const saved = parseInt(localStorage.getItem(SKIN_KEY), 10);
+  if (Number.isInteger(saved) && saved >= 0 && saved < SKINS.length) currentSkin = saved;
+}
+function selectSkin(i) {
+  currentSkin = wrap(i, SKINS.length);
+  localStorage.setItem(SKIN_KEY, String(currentSkin));
+}
+
 // ── Bullet ────────────────────────────────────────────────────────────────────
 class Bullet {
-  constructor(x, y, angle) {
+  constructor(x, y, angle, color) {
     this.x = x;
     this.y = y;
     const SPEED = 520;
@@ -39,6 +81,7 @@ class Bullet {
     this.vy = Math.sin(angle) * SPEED;
     this.ttl  = 1.1;
     this.radius = 2;
+    this.color = color || '#fff';
     this.dead = false;
   }
 
@@ -50,7 +93,7 @@ class Bullet {
   }
 
   draw() {
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = this.color;
     ctx.beginPath();
     ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
     ctx.fill();
@@ -64,6 +107,17 @@ const SPEED_THRUST_BOOST = 260;       // aceleración extra aplicada mientras el
 const MAX_POWERUPS      = 3;          // cap de power-ups simultáneos en pantalla
 // Probabilidad de drop por tamaño de asteroide (0=sin drop, 1=pequeño, 2=mediano, 3=grande)
 const DROP_BY_SIZE      = [0, 0.06, 0.10, 0.18];
+
+const POWERUP_COLORS = {
+  velocidad: '#ffdd44',
+  triple:    '#44ddff',
+  escudo:    '#ff66cc',
+};
+const TRIPLE_OFFSET     = 8;                         // separación perpendicular entre balas (px)
+
+// ── Escudo ────────────────────────────────────────────────────────────────────
+const SHIELD_DURATION  = 6;           // segundos activo al recoger el power-up
+const SHIELD_RADIUS_OFFSET = 18;      // radio del escudo = ship.radius + offset
 
 class PowerUp {
   constructor(x, y, type = 'velocidad') {
@@ -82,13 +136,15 @@ class PowerUp {
   }
 
   draw() {
+    const color = POWERUP_COLORS[this.type] || POWERUP_COLORS.velocidad;
+
     ctx.save();
     ctx.translate(this.x, this.y);
 
     // Halo pulsante
     const pulse = 0.5 + 0.5 * Math.sin(this.bob * 4);
     ctx.globalAlpha = 0.20 + 0.15 * pulse;
-    ctx.fillStyle = '#ffdd44';
+    ctx.fillStyle = color;
     ctx.beginPath();
     ctx.arc(0, 0, this.radius + 6, 0, Math.PI * 2);
     ctx.fill();
@@ -96,7 +152,7 @@ class PowerUp {
 
     // Cuerpo: hexágono
     ctx.rotate(this.rot);
-    ctx.strokeStyle = '#ffdd44';
+    ctx.strokeStyle = color;
     ctx.lineWidth   = 2;
     ctx.lineJoin    = 'round';
     ctx.beginPath();
@@ -110,15 +166,44 @@ class PowerUp {
     ctx.closePath();
     ctx.stroke();
 
-    // Icono "V" de velocidad
-    ctx.rotate(-this.rot); // des-rotar para que la "V" se vea derecha
-    ctx.strokeStyle = '#ffdd44';
+    // Icono centrado (des-rotado para que se vea derecho)
+    ctx.rotate(-this.rot);
+    ctx.strokeStyle = color;
     ctx.lineWidth   = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(-6, -4);
-    ctx.lineTo( 0,  5);
-    ctx.lineTo( 6, -4);
-    ctx.stroke();
+
+    if (this.type === 'triple') {
+      // Tres disparos paralelos: líneas verticales centradas
+      ctx.beginPath();
+      ctx.moveTo(-6, -6); ctx.lineTo(-6,  6);
+      ctx.moveTo( 0, -6); ctx.lineTo( 0,  6);
+      ctx.moveTo( 6, -6); ctx.lineTo( 6,  6);
+      ctx.stroke();
+      // Puntas de flecha
+      ctx.beginPath();
+      ctx.moveTo(-6, -6); ctx.lineTo(-8, -3);
+      ctx.moveTo(-6, -6); ctx.lineTo(-4, -3);
+      ctx.moveTo( 0, -6); ctx.lineTo(-2, -3);
+      ctx.moveTo( 0, -6); ctx.lineTo( 2, -3);
+      ctx.moveTo( 6, -6); ctx.lineTo( 4, -3);
+      ctx.moveTo( 6, -6); ctx.lineTo( 8, -3);
+      ctx.stroke();
+    } else if (this.type === 'escudo') {
+      // "S" de escudo: trazo en forma de S
+      ctx.beginPath();
+      ctx.moveTo(-5,  5);
+      ctx.lineTo( 5,  5);
+      ctx.lineTo(-5,  0);
+      ctx.lineTo( 5,  0);
+      ctx.lineTo(-5, -5);
+      ctx.stroke();
+    } else {
+      // Icono "V" de velocidad (default)
+      ctx.beginPath();
+      ctx.moveTo(-6, -4);
+      ctx.lineTo( 0,  5);
+      ctx.lineTo( 6, -4);
+      ctx.stroke();
+    }
 
     ctx.restore();
   }
@@ -300,6 +385,8 @@ class Ship {
     this.invincible    = 3;
     this.shootCooldown = 0;
     this.speedTimer    = 0;   // segundos restantes del power-up de velocidad
+    this.tripleTimer   = 0;   // segundos restantes del power-up de triple shot
+    this.shieldTimer   = 0;   // segundos restantes del power-up de escudo
     this.dead          = false;
   }
 
@@ -308,6 +395,8 @@ class Ship {
     if (this.invincible    > 0) this.invincible    -= dt;
     if (this.shootCooldown > 0) this.shootCooldown -= dt;
     if (this.speedTimer    > 0) this.speedTimer    -= dt;
+    if (this.tripleTimer   > 0) this.tripleTimer   -= dt;
+    if (this.shieldTimer   > 0) this.shieldTimer   -= dt;
 
     const ROT   = 3.5;   // rad/s
     const THRUST = 260;  // px/s²
@@ -334,7 +423,7 @@ class Ship {
     for (const p of powerups) {
       if (!p.dead && dist(this, p) < this.radius + p.radius) {
         p.dead = true;
-        this.collectSpeedPowerUp();
+        this.collectPowerUp(p);
       }
     }
     powerups = powerups.filter(p => !p.dead);
@@ -344,13 +433,40 @@ class Ship {
     this.speedTimer = POWERUP_DURATION; // asigna => reinicia (no acumula)
   }
 
+  collectTriplePowerUp() {
+    this.tripleTimer = POWERUP_DURATION; // asigna => reinicia (no acumula)
+  }
+
+  collectShieldPowerUp() {
+    this.shieldTimer = SHIELD_DURATION; // asigna => reinicia (no acumula)
+  }
+
+  collectPowerUp(p) {
+    if (p.type === 'triple')   this.collectTriplePowerUp();
+    else if (p.type === 'escudo') this.collectShieldPowerUp();
+    else                       this.collectSpeedPowerUp();
+  }
+
   tryShoot() {
     if (this.shootCooldown > 0 || this.dead) return [];
     this.shootCooldown = 0.2;
     const NOSE = 21;
     const ox = this.x + Math.cos(this.angle) * NOSE;
     const oy = this.y + Math.sin(this.angle) * NOSE;
-    return [new Bullet(ox, oy, this.angle)];
+    const bcolor = SKINS[currentSkin].bulletColor;
+
+    if (this.tripleTimer > 0) {
+      // Tres balas paralelas: misma dirección, offset perpendicular.
+      const px = -Math.sin(this.angle); // vector perpendicular unitario
+      const py =  Math.cos(this.angle);
+      return [
+        new Bullet(ox - px * TRIPLE_OFFSET, oy - py * TRIPLE_OFFSET, this.angle, bcolor),
+        new Bullet(ox,                      oy,                      this.angle, bcolor),
+        new Bullet(ox + px * TRIPLE_OFFSET, oy + py * TRIPLE_OFFSET, this.angle, bcolor),
+      ];
+    }
+
+    return [new Bullet(ox, oy, this.angle, bcolor)];
   }
 
   draw() {
@@ -371,27 +487,58 @@ class Ship {
       ctx.stroke();
     }
 
+    // Aura del power-up de triple shot
+    if (this.tripleTimer > 0) {
+      const alpha = 0.30 + 0.25 * Math.sin(performance.now() * 0.014);
+      ctx.strokeStyle = `rgba(68,221,255,${alpha.toFixed(2)})`;
+      ctx.lineWidth   = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, this.radius + 16 + 3 * Math.sin(performance.now() * 0.009 + 1), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Escudo: anillo magenta parpadeante
+    if (this.shieldTimer > 0) {
+      const alpha = 0.35 + 0.25 * Math.sin(performance.now() * 0.010);
+      const r = this.radius + SHIELD_RADIUS_OFFSET;
+      ctx.strokeStyle = `rgba(255,102,204,${alpha.toFixed(2)})`;
+      ctx.lineWidth   = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Relleno tenue
+      ctx.globalAlpha = 0.07 + 0.05 * Math.sin(performance.now() * 0.010);
+      ctx.fillStyle   = POWERUP_COLORS.escudo;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
     ctx.rotate(this.angle);
-    ctx.strokeStyle = '#fff';
+    const skin = SKINS[currentSkin];
+    ctx.strokeStyle = skin.color;
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
 
-    // Silueta clásica: triángulo con muesca trasera
+    // Silueta definida por la skin
     ctx.beginPath();
-    ctx.moveTo( 20,  0);   // nariz
-    ctx.lineTo(-12, -9);   // ala izquierda
-    ctx.lineTo( -7,  0);   // muesca trasera
-    ctx.lineTo(-12,  9);   // ala derecha
+    ctx.moveTo(skin.poly[0][0], skin.poly[0][1]);
+    for (let i = 1; i < skin.poly.length; i++)
+      ctx.lineTo(skin.poly[i][0], skin.poly[i][1]);
     ctx.closePath();
     ctx.stroke();
 
     // Llama del propulsor
     if (this.thrusting && Math.random() > 0.35) {
+      const ax = skin.flameAnchor[0];
+      const ay = skin.flameAnchor[1];
       ctx.beginPath();
-      ctx.moveTo(-8, -4);
-      ctx.lineTo(-8 - rand(6, 14), 0);
-      ctx.lineTo(-8,  4);
-      ctx.strokeStyle = 'rgba(255, 130, 0, 0.85)';
+      ctx.moveTo(ax, ay - 4);
+      ctx.lineTo(ax - rand(6, 14), ay);
+      ctx.lineTo(ax, ay + 4);
+      ctx.strokeStyle = skin.flameColor;
       ctx.stroke();
     }
 
@@ -435,8 +582,9 @@ class Particle {
 let ship, bullets, asteroids, particles, powerups;
 let shootingStar, starTimer;
 let score, lives, level;
-let state;      // 'playing' | 'dead' | 'gameover'
+let state;      // 'menu' | 'playing' | 'dead' | 'gameover'
 let deadTimer;
+let menuPhase = 0; // ángulo de giro del preview en el menú
 
 function spawnAsteroids(count) {
   const SAFE_DIST = 130;
@@ -463,6 +611,18 @@ function initGame() {
   level  = 1;
   state  = 'playing';
   spawnAsteroids(4);
+}
+
+// Menú de selección de skin: estado ligero, sin entidades de juego activas.
+function enterMenu() {
+  ship          = null;
+  bullets   = [];
+  asteroids = [];
+  particles = [];
+  powerups  = [];
+  shootingStar = null;
+  state     = 'menu';
+  menuPhase  = 0; // ángulo de giro del preview, reinicia cada vez que se abre
 }
 
 function nextLevel() {
@@ -502,10 +662,35 @@ function killShip() {
   }
 }
 
+// Rebota `body` alejándolo de `ship` a lo largo de la normal, invirtiendo la
+// componente normal de su velocidad. Usado por el escudo (deflect).
+function deflectBody(body, ship, separationDist) {
+  let nx = body.x - ship.x;
+  let ny = body.y - ship.y;
+  let len = Math.hypot(nx, ny);
+  if (len === 0) { nx = 1; ny = 0; len = 1; }
+  nx /= len; ny /= len;
+  body.x = ship.x + nx * separationDist;
+  body.y = ship.y + ny * separationDist;
+  const vn = body.vx * nx + body.vy * ny;
+  body.vx -= 2 * vn * nx;
+  body.vy -= 2 * vn * ny;
+}
+
 // ── Update ────────────────────────────────────────────────────────────────────
 function update(dt) {
+  if (state === 'menu') {
+    if (pressed('ArrowLeft'))  selectSkin(currentSkin - 1);
+    if (pressed('ArrowRight')) selectSkin(currentSkin + 1);
+    if (pressed('Space') || pressed('Enter')) initGame();
+    particles.forEach(p => p.update(dt));
+    particles = particles.filter(p => !p.dead);
+    return;
+  }
+
   if (state === 'gameover') {
     if (pressed('Space')) initGame();
+    if (pressed('KeyM'))  enterMenu();
     particles.forEach(p => p.update(dt));
     particles = particles.filter(p => !p.dead);
     return;
@@ -561,9 +746,10 @@ function update(dt) {
         explode(a.x, a.y, a.size * 5);
         newAsteroids.push(...a.split());
 
-        // Posible drop de power-up de velocidad (cap + probabilidad por tamaño)
+        // Posible drop de power-up (cap + probabilidad por tamaño). Tipo sorteado 50/50.
         if (powerups.length < MAX_POWERUPS && Math.random() < DROP_BY_SIZE[a.size]) {
-          powerups.push(new PowerUp(a.x, a.y, 'velocidad'));
+          const type = Math.random() < 0.5 ? 'velocidad' : 'escudo';
+          powerups.push(new PowerUp(a.x, a.y, type));
         }
       }
     }
@@ -579,6 +765,9 @@ function update(dt) {
         shootingStar.dead = true;
         score += SHOOTING_STAR_POINTS;
         explode(shootingStar.x, shootingStar.y, 12);
+        // Drop garantizado de triple shot (exclusivo de la estrella fugaz)
+        if (powerups.length < MAX_POWERUPS)
+          powerups.push(new PowerUp(shootingStar.x, shootingStar.y, 'triple'));
         break;
       }
     }
@@ -587,15 +776,33 @@ function update(dt) {
 
   // Nave vs asteroide o estrella fugaz
   if (ship.invincible <= 0) {
+    const shielded = ship.shieldTimer > 0;
+
     for (const a of asteroids) {
-      if (dist(ship, a) < ship.radius + a.radius * 0.82) {
-        killShip();
-        break;
+      const hitR = shielded
+        ? ship.radius + SHIELD_RADIUS_OFFSET + a.radius
+        : ship.radius + a.radius * 0.82;
+      if (dist(ship, a) < hitR) {
+        if (shielded) {
+          deflectBody(a, ship, ship.radius + SHIELD_RADIUS_OFFSET + a.radius + 0.5);
+        } else {
+          killShip();
+          break;
+        }
       }
     }
-    if (!ship.dead && shootingStar && !shootingStar.dead
-        && dist(ship, shootingStar) < ship.radius + shootingStar.radius * 0.82) {
-      killShip();
+
+    if (!ship.dead && shootingStar && !shootingStar.dead) {
+      const hitR = shielded
+        ? ship.radius + SHIELD_RADIUS_OFFSET + shootingStar.radius
+        : ship.radius + shootingStar.radius * 0.82;
+      if (dist(ship, shootingStar) < hitR) {
+        if (shielded) {
+          deflectBody(shootingStar, ship, ship.radius + SHIELD_RADIUS_OFFSET + shootingStar.radius + 0.5);
+        } else {
+          killShip();
+        }
+      }
     }
   }
 
@@ -608,14 +815,15 @@ function drawLifeIcon(x, y) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(-Math.PI / 2);
-  ctx.strokeStyle = '#fff';
+  const skin = SKINS[currentSkin];
+  ctx.strokeStyle = skin.color;
   ctx.lineWidth   = 1.2;
   ctx.lineJoin    = 'round';
+  const s = 0.5;
   ctx.beginPath();
-  ctx.moveTo( 9,  0);
-  ctx.lineTo(-6, -5);
-  ctx.lineTo(-3,  0);
-  ctx.lineTo(-6,  5);
+  ctx.moveTo(skin.poly[0][0] * s, skin.poly[0][1] * s);
+  for (let i = 1; i < skin.poly.length; i++)
+    ctx.lineTo(skin.poly[i][0] * s, skin.poly[i][1] * s);
   ctx.closePath();
   ctx.stroke();
   ctx.restore();
@@ -634,23 +842,53 @@ function drawHUD() {
   for (let i = 0; i < lives; i++)
     drawLifeIcon(W - 16 - i * 22, 18);
 
-  // Barra del power-up de velocidad
-  if (ship.speedTimer > 0) {
-    const BAR_W = 120;
-    const BAR_H = 8;
-    const bx = W / 2 - BAR_W / 2;
-    const by = 40;
-    const fill = (ship.speedTimer / POWERUP_DURATION) * BAR_W;
+  // Barras de power-ups: apilado dinámico de hasta 3 barras
+  const BAR_W = 120;
+  const BAR_H = 8;
+  const bx = W / 2 - BAR_W / 2;
+  const BAR_GAP = 24; // paso vertical entre barras (barra + etiqueta)
+  let barsShown = 0;
 
+  if (ship.speedTimer > 0) {
+    const by = 40 + barsShown * BAR_GAP;
+    const fill = (ship.speedTimer / POWERUP_DURATION) * BAR_W;
     ctx.fillStyle   = 'rgba(255,221,68,0.20)';
     ctx.fillRect(bx, by, BAR_W, BAR_H);
-    ctx.fillStyle   = '#ffdd44';
+    ctx.fillStyle   = POWERUP_COLORS.velocidad;
     ctx.fillRect(bx, by, Math.max(0, fill), BAR_H);
-
     ctx.font        = '11px monospace';
     ctx.textAlign   = 'center';
-    ctx.fillStyle   = '#ffdd44';
+    ctx.fillStyle   = POWERUP_COLORS.velocidad;
     ctx.fillText('VELOCIDAD', W / 2, by + BAR_H + 12);
+    barsShown++;
+  }
+
+  if (ship.tripleTimer > 0) {
+    const by = 40 + barsShown * BAR_GAP;
+    const fill = (ship.tripleTimer / POWERUP_DURATION) * BAR_W;
+    ctx.fillStyle   = 'rgba(68,221,255,0.20)';
+    ctx.fillRect(bx, by, BAR_W, BAR_H);
+    ctx.fillStyle   = POWERUP_COLORS.triple;
+    ctx.fillRect(bx, by, Math.max(0, fill), BAR_H);
+    ctx.font        = '11px monospace';
+    ctx.textAlign   = 'center';
+    ctx.fillStyle   = POWERUP_COLORS.triple;
+    ctx.fillText('TRIPLE', W / 2, by + BAR_H + 12);
+    barsShown++;
+  }
+
+  if (ship.shieldTimer > 0) {
+    const by = 40 + barsShown * BAR_GAP;
+    const fill = (ship.shieldTimer / SHIELD_DURATION) * BAR_W;
+    ctx.fillStyle   = 'rgba(255,102,204,0.20)';
+    ctx.fillRect(bx, by, BAR_W, BAR_H);
+    ctx.fillStyle   = POWERUP_COLORS.escudo;
+    ctx.fillRect(bx, by, Math.max(0, fill), BAR_H);
+    ctx.font        = '11px monospace';
+    ctx.textAlign   = 'center';
+    ctx.fillStyle   = POWERUP_COLORS.escudo;
+    ctx.fillText('ESCUDO', W / 2, by + BAR_H + 12);
+    barsShown++;
   }
 
   // Indicador de estrella fugaz activa
@@ -674,9 +912,66 @@ function drawOverlay(title, sub) {
   ctx.fillText(sub, W / 2, H / 2 + 22);
 }
 
+function drawShipPreview(cx, cy, scale, angle) {
+  const skin = SKINS[currentSkin];
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+  ctx.strokeStyle = skin.color;
+  ctx.lineWidth  = 1.5;
+  ctx.lineJoin   = 'round';
+  ctx.beginPath();
+  ctx.moveTo(skin.poly[0][0] * scale, skin.poly[0][1] * scale);
+  for (let i = 1; i < skin.poly.length; i++)
+    ctx.lineTo(skin.poly[i][0] * scale, skin.poly[i][1] * scale);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawMenu() {
+  const skin = SKINS[currentSkin];
+
+  // Título
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fff';
+  ctx.font      = 'bold 40px monospace';
+  ctx.fillText('SELECCIONA TU NAVE', W / 2, 90);
+
+  // Lista de skins
+  const listY = 150;
+  ctx.font = '18px monospace';
+  for (let i = 0; i < SKINS.length; i++) {
+    const sel = i === currentSkin;
+    ctx.fillStyle    = sel ? skin.color : 'rgba(255,255,255,0.4)';
+    ctx.textAlign    = 'center';
+    ctx.fillText(sel ? `▶ ${SKINS[i].name} ◀` : SKINS[i].name, W / 2, listY + i * 30);
+  }
+
+  // Preview de la nave seleccionada, girando lentamente
+  menuPhase += 0.015;
+  drawShipPreview(W / 2, H / 2 + 30, 2.2, menuPhase);
+
+  // Detalle de la skin activa
+  ctx.textAlign   = 'center';
+  ctx.fillStyle   = 'rgba(255,255,255,0.7)';
+  ctx.font        = '13px monospace';
+  ctx.fillText(`COLOR: ${skin.color}   BALA: ${skin.bulletColor}`, W / 2, H - 96);
+
+  // Controles
+  ctx.fillStyle   = 'rgba(255,255,255,0.55)';
+  ctx.font        = '14px monospace';
+  ctx.fillText('← →  CAMBIAR     ESPACIO / ENTER  JUGAR', W / 2, H - 60);
+}
+
 function draw() {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
+
+  if (state === 'menu') {
+    drawMenu();
+    return;
+  }
 
   particles.forEach(p => p.draw());
   asteroids.forEach(a => a.draw());
@@ -688,7 +983,8 @@ function draw() {
   drawHUD();
 
   if (state === 'gameover')
-    drawOverlay('GAME OVER', `PUNTAJE: ${score}   —   ESPACIO PARA REINICIAR`);
+    drawOverlay('GAME OVER    —    SPACE REINICIA    —    M MENÚ',
+                `PUNTAJE: ${score}`);
 }
 
 // ── Loop principal ────────────────────────────────────────────────────────────
@@ -702,5 +998,5 @@ function loop(ts) {
   requestAnimationFrame(loop);
 }
 
-initGame();
+enterMenu();
 requestAnimationFrame(loop);
