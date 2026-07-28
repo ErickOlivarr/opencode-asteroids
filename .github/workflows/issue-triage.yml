@@ -1,0 +1,125 @@
+name: Issue Triage
+
+on:
+  issues:
+    types: [opened]
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      issues: write
+      contents: read
+    steps:
+      - name: Ensure standard labels exist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh label create bug --description "Algo no funciona como se espera" --color d73a4a --repo "$REPO" --force || true
+          gh label create enhancement --description "Nueva feature o mejora" --color a2eeef --repo "$REPO" --force || true
+          gh label create documentation --description "Mejoras a la documentación" --color 0075ca --repo "$REPO" --force || true
+          gh label create question --description "Duda o pregunta" --color d876e3 --repo "$REPO" --force || true
+
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Run opencode (issue triage)
+        uses: anomalyco/opencode/github@latest
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          model: opencode-go/glm-5.2
+          use_github_token: true
+          prompt: |
+            Acabas de ser invocado porque se abrió un nuevo issue en este repositorio. Tu única tarea es triagearlo: formatear el cuerpo y asignar etiquetas. Sigue ESTRICTAMENTE estos pasos.
+
+            ## Contexto del repositorio
+            - Es un clon de Asteroids en HTML5 Canvas.
+            - **Vanilla JS puro. Sin dependencias, sin bundler, sin npm, sin imports.**
+            - Toda la lógica vive en un único archivo `game.js` (arquitectura deliberada).
+            - Canvas fijo 800x600. Espacio toroidal (helper `wrap()`).
+            - Loop con `requestAnimationFrame` y delta-time (`dt`) capped at 0.05s. Todo el motion es dt-scaled.
+            - Estado: 'playing' | 'dead' | 'gameover'. Reset vía `initGame()` / `ship.reset()`.
+            - Asteroids size 1/2/3 con tablas RADII/SPEEDS/POINTS. `split()` devuelve dos size-1.
+            - Para probar: `npx serve .` y abrir `index.html`.
+            - Lee `AGENTS.md` y `README.md` del repo para reglas completas antes de redactar.
+
+            ## Qué hacer (paso a paso)
+
+            1. **Lee `AGENTS.md` y `README.md`** del repo para interiorizarte de las convenciones.
+
+            2. **Lee el issue actual** (el que disparó este workflow). Considera título y cuerpo.
+
+            3. **Genera la sección formateada superior** del nuevo cuerpo del issue, con EXACTAMENTE estas secciones (en este orden, en español, en markdown):
+
+               ```
+               ## Resumen
+               <1 a 3 frases capturando la esencia del issue>
+
+               ## Severidad
+               baja | media | alta | crítica
+               <una sola línea de justificación>
+
+               ## Área probable del código
+               `game.js:<símbolo o sección>` — <por qué>
+               (recordá que TODO el juego vive en game.js; si el issue no es de código, poné "N/A" y justificá en una línea)
+
+               ## Pasos sugeridos para reproducir / resolver
+               1. ...
+               2. ...
+               (siguiendo las reglas de AGENTS.md: sin deps, una sola game.js, usar wrap(), motion dt-scaled, etc.)
+
+               ## Notas del repositorio
+               - Vanilla JS, sin dependencias ni bundler. Toda la lógica en `game.js`.
+               - Para correr: `npx serve .` y abrir `index.html`.
+               - Controles: ← → rotar, ↑ propulsar, Espacio disparar.
+               ```
+
+            4. **Debajo, añadí el contenido original del issue CITADO textualmente**, así:
+
+               - Una línea exacta: `---` (separador).
+               - Un encabezado: `### Original (por @AUTOR, sin modificar)` donde AUTOR es el login del autor del issue.
+               - El cuerpo original del issue, **carácter por carácter, sin retruncar, sin corregir typos, sin traducir, sin resumir, sin reflow**, con cada línea original prefijada por `> ` (blockquote de markdown). Si el cuerpo original estaba vacío, dejá `> _(cuerpo vacío)_`.
+
+               El resultado debe verse así:
+               ```
+               ---
+
+               ### Original (por @usuario, sin modificar)
+
+               > <línea 1 del original>
+               > <línea 2 del original>
+               > ...
+               ```
+
+            5. **Determiná las etiquetas** a asignar según el contenido (título + cuerpo). Mapeo:
+               - `bug`: si menciona bug, error, crash, falla, roto, se rompió, no funciona, error inesperado.
+               - `enhancement`: si menciona feature, agregar, nueva, mejora, sería bueno, deberíamos, desearía.
+               - `question`: si menciona duda, pregunta, cómo, ¿?, ayuda entendiendo.
+               - `documentation`: si menciona doc, readme, documentación, instrucciones.
+               - Reglas: una issue puede recibir 0, 1 o varias labels. Sé CONSERVADOR: si dudosamente encaja, no asignes. Si ninguna encaja claramente, no asignes ninguna. Las labels deben existir ya en el repo (bug, enhancement, documentation, question).
+
+            6. **Aplicá los cambios al issue** (y SOLO al issue actual):
+
+               - Escribí el nuevo cuerpo completo (sección formateada + separador + original citado) en un archivo temporal, p.ej. `/tmp/new_body.md`.
+               - Ejecutá (usando `gh` que ya está autenticado por el entorno de la acción):
+                 ```
+                 gh issue edit "$ISSUE_NUMBER" --body-file /tmp/new_body.md --add-label "<label1>,<label2>"
+                 ```
+                 Donde `$ISSUE_NUMBER` es el número del issue actual (disponible en el contexto). Si no hay labels que asignar, omití `--add-label` pero dejá el `--body-file`.
+               - NO modifiques el título. NO cierres ni re abras el issue. NO hagas commit, NO crees/edites archivos del repositorio, NO abras PR. El único efecto lateral permitido en este mundo es `gh issue edit` sobre este issue.
+
+            7. **Reportá un resumen breve** (resumen, severidad y labels asignadas) como tu output final para logs.
+
+            ## Restricciones duras
+            - No retruncateges, no corrijas ni traduzcas el original. Va citado verbatim con `> `.
+            - No agregues labels que no existan en el repo.
+            - No modifiques archivos del repo (sólo `/tmp/new_body.md` y similares).
+            - No hagas `git commit`/`git push` ni abras PRs.
+            - No cambies el título ni el estado del issue.
+            - Si el issue es spam/manifiestamente vacío (título y cuerpo sin contenido sustantivo), limitate a asignar la label más pertinente (o ninguna) y a dejar el cuerpo como: bloque formateado con "Resumen: (issue sin contenido sustantivo)", seguido del original citado. No inventes información.
