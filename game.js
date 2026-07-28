@@ -41,6 +41,8 @@ const SKINS = [
     bulletColor: '#fff',
     poly: [[20, 0], [-12, -9], [-7, 0], [-12, 9]],
     flameAnchor: [-8, 0],
+    scale: 1,
+    scoreMultiplier: 1,
   },
   {
     id: 'fighter', name: 'Fighter',
@@ -49,6 +51,8 @@ const SKINS = [
     bulletColor: '#5ad7ff',
     poly: [[22, 0], [-10, -7], [-14, -3], [-6, 0], [-14, 3], [-10, 7]],
     flameAnchor: [-14, 0],
+    scale: 1,
+    scoreMultiplier: 1,
   },
   {
     id: 'cruiser', name: 'Cruiser',
@@ -57,6 +61,19 @@ const SKINS = [
     bulletColor: '#d6b3ff',
     poly: [[18, 0], [6, -8], [-12, -14], [-14, -4], [-8, 0], [-14, 4], [-12, 14], [6, 8]],
     flameAnchor: [-10, 0],
+    scale: 1,
+    scoreMultiplier: 1,
+  },
+  {
+    id: 'titan', name: 'Titán Morado',
+    color: '#b026ff',
+    flameColor: 'rgba(220,120,255,0.85)',
+    bulletColor: '#d44fff',
+    // Polígono 2x más grande que la nave clásica
+    poly: [[40, 0], [-24, -18], [-14, 0], [-24, 18]],
+    flameAnchor: [-16, 0],
+    scale: 2,
+    scoreMultiplier: 2,
   },
 ];
 
@@ -380,7 +397,7 @@ class Ship {
     this.angle  = -Math.PI / 2;
     this.vx     = 0;
     this.vy     = 0;
-    this.radius = 12;
+    this.radius = 12 * (SKINS[currentSkin].scale || 1);
     this.thrusting     = false;
     this.invincible    = 3;
     this.shootCooldown = 0;
@@ -450,7 +467,7 @@ class Ship {
   tryShoot() {
     if (this.shootCooldown > 0 || this.dead) return [];
     this.shootCooldown = 0.2;
-    const NOSE = 21;
+    const NOSE = 21 * (SKINS[currentSkin].scale || 1);
     const ox = this.x + Math.cos(this.angle) * NOSE;
     const oy = this.y + Math.sin(this.angle) * NOSE;
     const bcolor = SKINS[currentSkin].bulletColor;
@@ -742,7 +759,7 @@ function update(dt) {
       if (!a.dead && !b.dead && dist(b, a) < a.radius) {
         b.dead = true;
         a.dead = true;
-        score += POINTS[a.size];
+        score += POINTS[a.size] * (SKINS[currentSkin].scoreMultiplier || 1);
         explode(a.x, a.y, a.size * 5);
         newAsteroids.push(...a.split());
 
@@ -763,7 +780,7 @@ function update(dt) {
       if (!b.dead && dist(b, shootingStar) < shootingStar.radius) {
         b.dead = true;
         shootingStar.dead = true;
-        score += SHOOTING_STAR_POINTS;
+        score += SHOOTING_STAR_POINTS * (SKINS[currentSkin].scoreMultiplier || 1);
         explode(shootingStar.x, shootingStar.y, 12);
         // Drop garantizado de triple shot (exclusivo de la estrella fugaz)
         if (powerups.length < MAX_POWERUPS)
@@ -819,7 +836,7 @@ function drawLifeIcon(x, y) {
   ctx.strokeStyle = skin.color;
   ctx.lineWidth   = 1.2;
   ctx.lineJoin    = 'round';
-  const s = 0.5;
+  const s = 0.5 / (skin.scale || 1);
   ctx.beginPath();
   ctx.moveTo(skin.poly[0][0] * s, skin.poly[0][1] * s);
   for (let i = 1; i < skin.poly.length; i++)
@@ -950,13 +967,13 @@ function drawMenu() {
 
   // Preview de la nave seleccionada, girando lentamente
   menuPhase += 0.015;
-  drawShipPreview(W / 2, H / 2 + 30, 2.2, menuPhase);
+  drawShipPreview(W / 2, H / 2 + 30, 2.2 / (skin.scale || 1), menuPhase);
 
   // Detalle de la skin activa
   ctx.textAlign   = 'center';
   ctx.fillStyle   = 'rgba(255,255,255,0.7)';
   ctx.font        = '13px monospace';
-  ctx.fillText(`COLOR: ${skin.color}   BALA: ${skin.bulletColor}`, W / 2, H - 96);
+  ctx.fillText(`COLOR: ${skin.color}   BALA: ${skin.bulletColor}   X${skin.scoreMultiplier || 1} PUNTOS`, W / 2, H - 96);
 
   // Controles
   ctx.fillStyle   = 'rgba(255,255,255,0.55)';
